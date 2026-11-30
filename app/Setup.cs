@@ -125,7 +125,7 @@ public static class Setup
     private static int Install(string endpointId)
     {
         string fxPath = $@"{CaptureKey}\{endpointId}\FxProperties";
-        using var fx = OpenHklm().OpenSubKey(fxPath, writable: true) ?? OpenHklm().CreateSubKey(fxPath, writable: true);
+        using var fx = OpenFxForValues(fxPath) ?? OpenHklm().CreateSubKey(fxPath, writable: true);
         var plan = PlanInstall(ReadValues(fx));
         if (plan.Contains(SetupAction.RefuseForeignSfx) || plan.Contains(SetupAction.RefuseForeignMfx))
         {
@@ -174,7 +174,7 @@ public static class Setup
                     plan = PlanUninstall(ReadValues(ro));
                 }
                 if (plan.Count == 0) continue;
-                using var fx = OpenHklm().OpenSubKey(path, writable: true)!;
+                using var fx = OpenFxForValues(path)!;
                 foreach (var action in plan)
                 {
                     if (action == SetupAction.RemoveSfx) fx.DeleteValue(SfxValueName, false);
@@ -201,6 +201,11 @@ public static class Setup
     }
 
     private static RegistryKey OpenHklm() => RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+
+    /// <summary>Many mics' FxProperties grant admins only SetValue+ReadKey; asking for full write access is denied.</summary>
+    private static RegistryKey? OpenFxForValues(string path) =>
+        OpenHklm().OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree,
+            System.Security.AccessControl.RegistryRights.SetValue | System.Security.AccessControl.RegistryRights.ReadKey);
 
     private static bool IsAdmin() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 
