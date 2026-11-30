@@ -35,8 +35,9 @@ consegue contornar. Durante a call, o botão de supressão no painel de voz liga
 ## Limitações
 
 - Testado em um PC (Windows 10 22H2, headset USB).
-- Microfones que já têm efeitos do fabricante (comum em Realtek) não recebem o Ecoar:
-  o instalador se recusa a sobrescrever efeitos de outros programas.
+- Microfones que já têm efeitos (os padrão do Windows ou do fabricante, comuns em Realtek):
+  o Ecoar roda esses efeitos dentro dele e soma os sons por cima; ao desinstalar, tudo volta
+  como era. Testado com os efeitos padrão do Windows; efeitos de fabricantes não foram testados.
 
 ## Como funciona
 

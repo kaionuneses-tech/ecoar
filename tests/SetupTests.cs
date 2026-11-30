@@ -4,79 +4,114 @@ namespace Ecoar.Tests;
 
 public class SetupTests
 {
-    private const string Ours = "{5E0C2A91-3B7D-4C6E-9F18-A2D4B6C8E0F1}";
-    private const string Foreign = "{11111111-2222-3333-4444-555555555555}";
+    private const string Sfx = Setup.SfxClsid;
+    private const string Mfx = Setup.MfxClsid;
+    private const string WinSfx = "{62dc1a93-ae24-464c-a43e-452f824c4250}";   // Windows' built-in effects
+    private const string WinMfx = "{637c490d-eee3-4c0a-973f-371958802da2}";
     private const string Default = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
     private const string Raw = "{9E90EA20-B493-4FD1-A1A8-7E1361A956CF}";
-    private const string Comms = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}";
 
-    private static Dictionary<string, object?> Fx(object? sfx = null, object? sfxModes = null, object? mfx = null, object? mfxModes = null)
+    private static Dictionary<string, object?> Fx(params (string Name, object Value)[] values)
     {
         var d = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        if (sfx is not null) d[Setup.SfxValueName] = sfx;
-        if (sfxModes is not null) d[Setup.ModesValueName] = sfxModes;
-        if (mfx is not null) d[Setup.MfxValueName] = mfx;
-        if (mfxModes is not null) d[Setup.MfxModesValueName] = mfxModes;
+        foreach (var (n, v) in values) d[n] = v;
         return d;
     }
 
-    [Fact]
-    public void Stream_slot_takes_default_and_mode_slot_takes_raw()
+    /// <summary>Applies a plan to a copy of the values, like the real installer does to the registry.</summary>
+    private static Dictionary<string, object?> Apply(Dictionary<string, object?> fx, IReadOnlyList<RegOp> plan)
     {
-        // Discord captures in RAW mode, which skips SFXs; an MFX that declares RAW still runs.
-        Assert.Equal(new[] { Default }, Setup.OurModes);
-        Assert.Equal(new[] { Raw }, Setup.OurMfxModes);
+        var r = new Dictionary<string, object?>(fx, StringComparer.OrdinalIgnoreCase);
+        foreach (var op in plan)
+            if (op.Value is null) r.Remove(op.Name); else r[op.Name] = op.Value;
+        return r;
+    }
+
+    private static void AssertSame(Dictionary<string, object?> expected, Dictionary<string, object?> actual)
+    {
+        Assert.Equal(expected.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase), actual.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in expected)
+            Assert.Equal(v is string[] a ? string.Join("|", a) : v, actual[k] is string[] b ? string.Join("|", b) : actual[k]);
+    }
+
+    private static readonly Dictionary<string, object?> WindowsEffects = Fx(
+        (Setup.SfxValueName, WinSfx), (Setup.ModesValueName, new[] { Default }),
+        (Setup.MfxValueName, WinMfx), (Setup.MfxModesValueName, new[] { Default }),
+        ("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},3", "{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}"));
+
+    [Fact]
+    public void Empty_mic_gets_sfx_default_and_mfx_raw()
+    {
+        var after = Apply(Fx(), Setup.PlanInstall(Fx()));
+        AssertSame(Fx((Setup.SfxValueName, Sfx), (Setup.ModesValueName, new[] { Default }),
+                      (Setup.MfxValueName, Mfx), (Setup.MfxModesValueName, new[] { Raw })), after);
     }
 
     [Fact]
-    public void PlanInstall_empty_writes_both_slots()
+    public void Windows_effects_are_chained_not_refused()
     {
-        Assert.Equal(new[] { SetupAction.WriteSfx, SetupAction.WriteModes, SetupAction.WriteMfx, SetupAction.WriteMfxModes },
-            Setup.PlanInstall(Fx()));
+        var after = Apply(WindowsEffects, Setup.PlanInstall(WindowsEffects));
+        Assert.Equal(Sfx, after[Setup.SfxValueName]);
+        Assert.Equal(Mfx, after[Setup.MfxValueName]);
+        Assert.Equal(WinSfx, after[Setup.ChainSfxName]);                        // original saved for the APO to load
+        Assert.Equal(WinMfx, after[Setup.ChainMfxName]);
+        Assert.Equal(new[] { Default }, (string[])after[Setup.ModesValueName]!);         // SFX modes untouched
+        Assert.Equal(new[] { Default, Raw }, (string[])after[Setup.MfxModesValueName]!);  // RAW added for Discord
+        Assert.Equal("{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}", after["{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},3"]);
     }
 
     [Fact]
-    public void PlanInstall_foreign_sfx_refuses()
+    public void Uninstall_restores_windows_effects_exactly()
     {
-        Assert.Equal(new[] { SetupAction.RefuseForeignSfx }, Setup.PlanInstall(Fx(Foreign, new[] { Default })));
+        var installed = Apply(WindowsEffects, Setup.PlanInstall(WindowsEffects));
+        AssertSame(WindowsEffects, Apply(installed, Setup.PlanUninstall(installed)));
     }
 
     [Fact]
-    public void PlanInstall_foreign_mfx_refuses()
+    public void Uninstall_of_empty_mic_leaves_it_empty()
     {
-        Assert.Equal(new[] { SetupAction.RefuseForeignMfx }, Setup.PlanInstall(Fx(mfx: Foreign, mfxModes: new[] { Raw })));
+        var installed = Apply(Fx(), Setup.PlanInstall(Fx()));
+        AssertSame(Fx(), Apply(installed, Setup.PlanUninstall(installed)));
     }
 
     [Fact]
-    public void PlanInstall_already_ours_is_idempotent()
+    public void Chained_mfx_without_modes_list_keeps_default_and_restores_absence()
     {
-        Assert.Equal(new[] { SetupAction.SkipModesAlreadyOurs, SetupAction.SkipModesAlreadyOurs },
-            Setup.PlanInstall(Fx(Ours.ToLowerInvariant(), new[] { Default }, Ours, new[] { Raw })));
+        var original = Fx((Setup.MfxValueName, WinMfx));
+        var installed = Apply(original, Setup.PlanInstall(original));
+        Assert.Equal(new[] { Default, Raw }, (string[])installed[Setup.MfxModesValueName]!);
+        AssertSame(original, Apply(installed, Setup.PlanUninstall(installed)));
     }
 
     [Fact]
-    public void PlanInstall_upgrades_previous_sfx_only_install()
+    public void Install_twice_changes_nothing_the_second_time()
     {
-        Assert.Equal(new[] { SetupAction.WriteModes, SetupAction.WriteMfx, SetupAction.WriteMfxModes },
-            Setup.PlanInstall(Fx(Ours, new[] { Default, Raw })));
+        var once = Apply(WindowsEffects, Setup.PlanInstall(WindowsEffects));
+        Assert.Empty(Setup.PlanInstall(once));
     }
 
     [Fact]
-    public void PlanInstall_keeps_foreign_modes_list()
+    public void Upgrade_from_1_0_4_moves_mfx_to_its_own_class()
     {
-        Assert.Equal(new[] { SetupAction.WriteSfx, SetupAction.SkipModesAlreadyOurs, SetupAction.WriteMfx, SetupAction.WriteMfxModes },
-            Setup.PlanInstall(Fx(null, new[] { Default, Comms })));
+        // 1.0.4 used the SFX class in both slots, SFX modes [DEFAULT], MFX modes [RAW].
+        var v104 = Fx((Setup.SfxValueName, Sfx), (Setup.ModesValueName, new[] { Default }),
+                      (Setup.MfxValueName, Sfx), (Setup.MfxModesValueName, new[] { Raw }));
+        var after = Apply(v104, Setup.PlanInstall(v104));
+        Assert.Equal(Mfx, after[Setup.MfxValueName]);
+        Assert.False(after.ContainsKey(Setup.ChainMfxName));   // our own old class is not "an original effect"
+        AssertSame(Fx(), Apply(after, Setup.PlanUninstall(after)));
     }
 
     [Fact]
-    public void PlanUninstall_removes_only_ours()
+    public void Uninstall_of_older_versions_cleans_up()
     {
-        Assert.Equal(new[] { SetupAction.RemoveSfx, SetupAction.RemoveModes, SetupAction.RemoveMfx, SetupAction.RemoveMfxModes },
-            Setup.PlanUninstall(Fx(Ours, new[] { Default }, Ours, new[] { Raw })));
-        Assert.Equal(new[] { SetupAction.RemoveSfx, SetupAction.RemoveModes },
-            Setup.PlanUninstall(Fx(Ours, new[] { Default, Raw })));   // previous install
-        Assert.Equal(new[] { SetupAction.RemoveSfx },
-            Setup.PlanUninstall(Fx(Ours, new[] { Default, Comms }, Foreign, new[] { Raw })));
-        Assert.Empty(Setup.PlanUninstall(Fx(Foreign, new[] { Default })));
+        var v102 = Fx((Setup.SfxValueName, Sfx), (Setup.ModesValueName, new[] { Default, Raw }));
+        AssertSame(Fx(), Apply(v102, Setup.PlanUninstall(v102)));
+    }
+
+    [Fact]
+    public void Uninstall_never_touches_a_mic_without_ecoar()
+    {
+        Assert.Empty(Setup.PlanUninstall(WindowsEffects));
     }
 }

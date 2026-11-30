@@ -37,7 +37,8 @@ DESINSTALAR
 LIMITAÇÕES CONHECIDAS
 - Testado em um só PC (Windows 10, headset USB). Em outros PCs, principalmente com
   Windows 11, pode não funcionar.
-- Se o seu microfone já tiver efeitos de áudio do fabricante (comum em placas Realtek),
-  o Ecoar se recusa a instalar, para não estragar os efeitos que já existem.
+- Se o seu microfone já tiver efeitos de áudio (do Windows ou do fabricante, comum em
+  placas Realtek), o Ecoar mantém esses efeitos funcionando e soma os sons por cima.
+  Ao desinstalar, os efeitos originais voltam exatamente como eram.
 - Se o áudio do microfone parar, rode "Desinstalar efeito do microfone.bat".
   Ele tira o efeito e reinicia o áudio do Windows.
