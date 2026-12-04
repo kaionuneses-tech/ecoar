@@ -13,6 +13,9 @@ internal sealed class TrimDialog : Form
     private readonly Label _length = new() { AutoSize = true, ForeColor = Color.FromArgb(87, 242, 135), BackColor = Color.Black, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
     private double _start, _end;
     private int _dragging;   // 0 none, 1 start handle, 2 end handle
+    private readonly System.Windows.Forms.Timer _tick = new() { Interval = 30 };
+    private readonly System.Diagnostics.Stopwatch _clock = new();
+    private double _playFrom, _playTo;
 
     public double? TrimStart => _start <= 0.005 ? null : Math.Round(_start, 3);
     public double? TrimEnd => _end >= _duration - 0.005 ? null : Math.Round(_end, 3);
@@ -37,7 +40,20 @@ internal sealed class TrimDialog : Form
 
         var play = new Button { Text = "▶", Size = new Size(44, 40), Location = new Point(6, 0), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.Black, Font = new Font("Segoe UI", 12f) };
         play.FlatAppearance.BorderSize = 0;
-        play.Click += (_, _) => _engine.Play(_path, _start, _end, toMic: false);
+        play.Click += (_, _) =>
+        {
+            _engine.Play(_path, _start, _end, toMic: false);
+            _playFrom = _start;
+            _playTo = _end;
+            _clock.Restart();
+            _tick.Start();
+        };
+        _tick.Tick += (_, _) =>
+        {
+            // shortcut: playhead follows a wall clock (output latency is 50 ms), not the reader position.
+            if (_playFrom + _clock.Elapsed.TotalSeconds >= _playTo || !_engine.IsPlaying) { _tick.Stop(); _clock.Reset(); }
+            _wave.Invalidate();
+        };
         var left = new Panel { Dock = DockStyle.Left, Width = 56, BackColor = Color.Black };
         _length.Location = new Point(6, 0);
         left.Controls.Add(play);
@@ -67,7 +83,7 @@ internal sealed class TrimDialog : Form
         _wave.MouseDown += (_, e) => { _dragging = PickHandle(e.X); MoveHandle(e.X); };
         _wave.MouseMove += (_, e) => { if (_dragging != 0) MoveHandle(e.X); };
         _wave.MouseUp += (_, _) => _dragging = 0;
-        FormClosed += (_, _) => _engine.Stop();
+        FormClosed += (_, _) => { _tick.Dispose(); _engine.Stop(); };
         Changed();
     }
 
@@ -117,6 +133,12 @@ internal sealed class TrimDialog : Form
             int left = Math.Clamp(hx - 3, 0, w - 6);
             g.FillRectangle(handle, left, 0, 6, h);
             g.FillRectangle(grip, left + 2, mid - 8, 2, 16);
+        }
+        if (_clock.IsRunning)
+        {
+            int px = TrimMath.SecondsToX(_playFrom + _clock.Elapsed.TotalSeconds, w, _duration);
+            using var head = new SolidBrush(Color.FromArgb(87, 242, 135));
+            g.FillRectangle(head, Math.Clamp(px - 1, 0, w - 2), 0, 2, h);
         }
     }
 
